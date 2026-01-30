@@ -189,37 +189,21 @@ func (g *Repo) GetCommitCountSinceBranchPoint(mainBranch, currentBranch string) 
 		return 0, nil
 	}
 
-	// Get reference for the current branch
-	// Try local branch first, then remote (important for CI environments)
-	currentBranchRefName := plumbing.NewBranchReferenceName(currentBranch)
-	currentRef, err := g.repo.Reference(currentBranchRefName, true)
-
+	// Always use HEAD for the current branch reference.
+	// In CI environments (e.g., GitHub Actions), branch references may point to
+	// a different commit than what's actually checked out. When multiple pushes
+	// happen in quick succession, git fetch updates the remote ref to the latest
+	// commit, but the CI run may have checked out an older commit via its SHA.
+	// HEAD always represents the actual checked-out commit we want to version.
+	head, err := g.repo.Head()
 	if err != nil {
-		// Local branch doesn't exist, try remote branch (e.g., origin/feature-branch)
-		remoteBranchRefName := plumbing.NewRemoteReferenceName("origin", currentBranch)
-		currentRef, err = g.repo.Reference(remoteBranchRefName, true)
-		if err != nil {
-			// If we can't find the branch reference, fall back to HEAD
-			// This handles cases where we're in detached HEAD state
-			head, err := g.repo.Head()
-			if err != nil {
-				return 0, fmt.Errorf("failed to get HEAD and couldn't find branch reference: %w", err)
-			}
-			currentRef = head
-		}
+		return 0, fmt.Errorf("failed to get HEAD: %w", err)
 	}
+	currentRef := head
 
-	// Get reference for the main branch
-	// Try local branch first, then remote
-	mainRefName := plumbing.NewBranchReferenceName(mainBranch)
-	mainRef, err := g.repo.Reference(mainRefName, true)
-
+	mainRef, err := g.resolveMainBranchRef(mainBranch)
 	if err != nil {
-		remoteBranchRefName := plumbing.NewRemoteReferenceName("origin", mainBranch)
-		mainRef, err = g.repo.Reference(remoteBranchRefName, true)
-		if err != nil {
-			return 0, fmt.Errorf("failed to get %s branch reference (tried both local and remote): %w", mainBranch, err)
-		}
+		return 0, err
 	}
 
 	// Find merge base (common ancestor) between current branch and main branch
@@ -297,6 +281,24 @@ func (g *Repo) findMergeBase(commit1Hash, commit2Hash plumbing.Hash) (plumbing.H
 	return mergeBase, nil
 }
 
+// resolveMainBranchRef resolves the main branch name to a git reference.
+// It checks local branch first, then remote (origin).
+func (g *Repo) resolveMainBranchRef(mainBranch string) (*plumbing.Reference, error) {
+	mainRefName := plumbing.NewBranchReferenceName(mainBranch)
+	mainRef, err := g.repo.Reference(mainRefName, true)
+	if err == nil {
+		return mainRef, nil
+	}
+
+	remoteBranchRefName := plumbing.NewRemoteReferenceName("origin", mainBranch)
+	mainRef, err = g.repo.Reference(remoteBranchRefName, true)
+	if err == nil {
+		return mainRef, nil
+	}
+
+	return nil, fmt.Errorf("failed to get %s branch reference (tried both local and remote): %w", mainBranch, err)
+}
+
 // GetMainBranchCommitsSinceBranchPoint returns the number of commits on main branch
 // since the point where the current branch diverged from main
 func (g *Repo) GetMainBranchCommitsSinceBranchPoint(mainBranch, currentBranch string) (int, error) {
@@ -304,34 +306,16 @@ func (g *Repo) GetMainBranchCommitsSinceBranchPoint(mainBranch, currentBranch st
 		return 0, nil
 	}
 
-	// Get reference for the current branch
-	currentBranchRefName := plumbing.NewBranchReferenceName(currentBranch)
-	currentRef, err := g.repo.Reference(currentBranchRefName, true)
-
+	// Use HEAD for the current branch (see GetCommitCountSinceBranchPoint for rationale)
+	head, err := g.repo.Head()
 	if err != nil {
-		// Local branch doesn't exist, try remote branch
-		remoteBranchRefName := plumbing.NewRemoteReferenceName("origin", currentBranch)
-		currentRef, err = g.repo.Reference(remoteBranchRefName, true)
-		if err != nil {
-			// If we can't find the branch reference, fall back to HEAD
-			head, err := g.repo.Head()
-			if err != nil {
-				return 0, fmt.Errorf("failed to get HEAD and couldn't find branch reference: %w", err)
-			}
-			currentRef = head
-		}
+		return 0, fmt.Errorf("failed to get HEAD: %w", err)
 	}
+	currentRef := head
 
-	// Get reference for the main branch
-	mainRefName := plumbing.NewBranchReferenceName(mainBranch)
-	mainRef, err := g.repo.Reference(mainRefName, true)
-
+	mainRef, err := g.resolveMainBranchRef(mainBranch)
 	if err != nil {
-		remoteBranchRefName := plumbing.NewRemoteReferenceName("origin", mainBranch)
-		mainRef, err = g.repo.Reference(remoteBranchRefName, true)
-		if err != nil {
-			return 0, fmt.Errorf("failed to get %s branch reference (tried both local and remote): %w", mainBranch, err)
-		}
+		return 0, err
 	}
 
 	// Find merge base (common ancestor)
@@ -369,34 +353,16 @@ func (g *Repo) CheckMainBranchHasNewTagsSinceBranchPoint(mainBranch, currentBran
 		return false, "", nil
 	}
 
-	// Get reference for the current branch
-	currentBranchRefName := plumbing.NewBranchReferenceName(currentBranch)
-	currentRef, err := g.repo.Reference(currentBranchRefName, true)
-
+	// Use HEAD for the current branch (see GetCommitCountSinceBranchPoint for rationale)
+	head, err := g.repo.Head()
 	if err != nil {
-		// Local branch doesn't exist, try remote branch
-		remoteBranchRefName := plumbing.NewRemoteReferenceName("origin", currentBranch)
-		currentRef, err = g.repo.Reference(remoteBranchRefName, true)
-		if err != nil {
-			// If we can't find the branch reference, fall back to HEAD
-			head, err := g.repo.Head()
-			if err != nil {
-				return false, "", fmt.Errorf("failed to get HEAD and couldn't find branch reference: %w", err)
-			}
-			currentRef = head
-		}
+		return false, "", fmt.Errorf("failed to get HEAD: %w", err)
 	}
+	currentRef := head
 
-	// Get reference for the main branch
-	mainRefName := plumbing.NewBranchReferenceName(mainBranch)
-	mainRef, err := g.repo.Reference(mainRefName, true)
-
+	mainRef, err := g.resolveMainBranchRef(mainBranch)
 	if err != nil {
-		remoteBranchRefName := plumbing.NewRemoteReferenceName("origin", mainBranch)
-		mainRef, err = g.repo.Reference(remoteBranchRefName, true)
-		if err != nil {
-			return false, "", fmt.Errorf("failed to get %s branch reference (tried both local and remote): %w", mainBranch, err)
-		}
+		return false, "", err
 	}
 
 	// Find merge base (common ancestor)
@@ -468,34 +434,16 @@ func (g *Repo) CheckMainBranchHasNewCommitsSinceBranchPoint(mainBranch, currentB
 		return false, nil
 	}
 
-	// Get reference for the current branch
-	currentBranchRefName := plumbing.NewBranchReferenceName(currentBranch)
-	currentRef, err := g.repo.Reference(currentBranchRefName, true)
-
+	// Use HEAD for the current branch (see GetCommitCountSinceBranchPoint for rationale)
+	head, err := g.repo.Head()
 	if err != nil {
-		// Local branch doesn't exist, try remote branch
-		remoteBranchRefName := plumbing.NewRemoteReferenceName("origin", currentBranch)
-		currentRef, err = g.repo.Reference(remoteBranchRefName, true)
-		if err != nil {
-			// If we can't find the branch reference, fall back to HEAD
-			head, err := g.repo.Head()
-			if err != nil {
-				return false, fmt.Errorf("failed to get HEAD and couldn't find branch reference: %w", err)
-			}
-			currentRef = head
-		}
+		return false, fmt.Errorf("failed to get HEAD: %w", err)
 	}
+	currentRef := head
 
-	// Get reference for the main branch
-	mainRefName := plumbing.NewBranchReferenceName(mainBranch)
-	mainRef, err := g.repo.Reference(mainRefName, true)
-
+	mainRef, err := g.resolveMainBranchRef(mainBranch)
 	if err != nil {
-		remoteBranchRefName := plumbing.NewRemoteReferenceName("origin", mainBranch)
-		mainRef, err = g.repo.Reference(remoteBranchRefName, true)
-		if err != nil {
-			return false, fmt.Errorf("failed to get %s branch reference (tried both local and remote): %w", mainBranch, err)
-		}
+		return false, err
 	}
 
 	// Find merge base (common ancestor)

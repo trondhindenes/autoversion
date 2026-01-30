@@ -32,6 +32,7 @@ func TestIntegration(t *testing.T) {
 	t.Run("TagPrefixFiltering", testTagPrefixFiltering)
 	t.Run("MainBranchBehaviorPreWithTagNotInHistory", testMainBranchBehaviorPreWithTagNotInHistory)
 	t.Run("MultipleTagsHighestVersion", testMultipleTagsHighestVersion)
+	t.Run("DetachedHEADUsesCorrectCommit", testDetachedHEADUsesCorrectCommit)
 }
 
 func testMainBranchVersioning(t *testing.T) {
@@ -1026,6 +1027,82 @@ func testMultipleTagsHighestVersion(t *testing.T) {
 	}
 	if version != "1.3.2" {
 		t.Errorf("Expected 1.3.2 (incremented from 1.3.1), got %s", version)
+	}
+}
+
+func testDetachedHEADUsesCorrectCommit(t *testing.T) {
+	repo := setupTestRepo(t, "main")
+	defer cleanup(repo)
+
+	// Add commits to main (initial + 2 = 3 total)
+	makeCommit(t, repo, "second commit")
+	makeCommit(t, repo, "third commit")
+
+	// Create feature branch from main
+	checkoutBranch(t, repo, "feature/test-detached", true)
+
+	// Add 2 commits on the feature branch
+	makeCommit(t, repo, "feature commit 1") // F1
+	makeCommit(t, repo, "feature commit 2") // F2 (branch ref will stay here)
+
+	// Detach HEAD at the first feature commit (F1).
+	// This simulates a CI environment where:
+	// - The CI run was triggered for an older commit (F1)
+	// - git fetch updated the branch ref to the newer commit (F2)
+	// - The CI checked out the specific SHA (F1) in detached HEAD
+	runGit(t, repo, "checkout", "HEAD~1")
+
+	// The feature branch ref "feature/test-detached" still points to F2,
+	// but HEAD is now at F1.
+
+	// Set CI environment variable so autoversion detects the branch name
+	// despite being in detached HEAD state
+	os.Setenv("GITHUB_HEAD_REF", "feature/test-detached")
+	defer os.Unsetenv("GITHUB_HEAD_REF")
+
+	// Change to repo directory
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Failed to get current directory: %v", err)
+	}
+	if err := os.Chdir(repo); err != nil {
+		t.Fatalf("Failed to change to repo directory: %v", err)
+	}
+	defer os.Chdir(oldDir)
+
+	mode := "semver"
+	cfg := &config.Config{
+		MainBranch:  "main",
+		UseCIBranch: boolPtr(true),
+		Mode:        &mode,
+	}
+
+	version, err := CalculateWithConfig(cfg)
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+
+	// HEAD is at F1 (1 commit since branch point from main).
+	// The branch ref points to F2 (2 commits since branch point).
+	// The version MUST be based on HEAD (the checked-out commit), not the branch ref.
+	// Without the fix, this would produce 1.0.3-test-detached.2 (using branch ref).
+	expectedVersion := "1.0.3-test-detached.1"
+	if version != expectedVersion {
+		t.Errorf("Expected %s (based on HEAD at F1), got %s (likely using branch ref at F2 instead of HEAD)", expectedVersion, version)
+	}
+
+	// Also verify that when HEAD is at F2 (branch tip), we get .2
+	runGit(t, repo, "checkout", "feature/test-detached")
+
+	// Need to re-chdir since checkout doesn't change our cwd
+	version2, err := CalculateWithConfig(cfg)
+	if err != nil {
+		t.Fatalf("Failed to calculate version at branch tip: %v", err)
+	}
+
+	expectedVersion2 := "1.0.3-test-detached.2"
+	if version2 != expectedVersion2 {
+		t.Errorf("Expected %s (at branch tip F2), got %s", expectedVersion2, version2)
 	}
 }
 
