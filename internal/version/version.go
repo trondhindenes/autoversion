@@ -402,25 +402,29 @@ func CalculateWithConfig(cfg *config.Config) (string, error) {
 			}
 		}
 
-		// Calculate patch version: base + 1 (for the next version) + commits on main since branching
+		branchCommitCount, err := repo.GetCommitCountSinceBranchPoint(mainBranch, currentBranch)
+		if err != nil {
+			return "", fmt.Errorf("failed to get commit count since branch point: %w", err)
+		}
+
+		// Calculate patch version based on how much of main the feature branch has incorporated
 		if useTagAsBase {
 			// Start with the next patch after the tag
 			version.Patch = baseVersion.Patch + 1
 
-			// Only add mainCommitsSinceBranch if the tag IS in the branch history
+			// Only add main commits from tag to merge-base if the tag IS in the branch history
 			// If the tag is NOT in branch history (e.g., added to main after branch diverged),
-			// we don't add mainCommitsSinceBranch because the tag already represents the latest version
+			// we don't add anything because the tag already represents the latest version
 			if !tagNotInBranchHistory {
-				version.Patch += mainCommitsSinceBranch
+				// commitsSinceTag counts from HEAD to tag (includes both branch and main commits)
+				// branchCommitCount counts from HEAD to merge-base (branch-only commits)
+				// The difference gives main commits from tag to merge-base
+				mainCommitsFromTagToMergeBase := commitsSinceTag - branchCommitCount
+				version.Patch += mainCommitsFromTagToMergeBase
 			}
 		} else {
-			// No tag base, use commit count (this maintains backward compatibility)
-			version.Patch = mainCommitCount
-		}
-
-		branchCommitCount, err := repo.GetCommitCountSinceBranchPoint(mainBranch, currentBranch)
-		if err != nil {
-			return "", fmt.Errorf("failed to get commit count since branch point: %w", err)
+			// No tag base: use total main commits minus commits added after branch diverged
+			version.Patch = mainCommitCount - mainCommitsSinceBranch
 		}
 
 		sanitizedBranch := git.SanitizeBranchName(currentBranch)

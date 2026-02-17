@@ -33,6 +33,8 @@ func TestIntegration(t *testing.T) {
 	t.Run("MainBranchBehaviorPreWithTagNotInHistory", testMainBranchBehaviorPreWithTagNotInHistory)
 	t.Run("MultipleTagsHighestVersion", testMultipleTagsHighestVersion)
 	t.Run("DetachedHEADUsesCorrectCommit", testDetachedHEADUsesCorrectCommit)
+	t.Run("FeatureBranchRebase", testFeatureBranchRebase)
+	t.Run("FeatureBranchRebaseWithTag", testFeatureBranchRebaseWithTag)
 }
 
 func testMainBranchVersioning(t *testing.T) {
@@ -424,14 +426,15 @@ func testMultipleBranches(t *testing.T) {
 		t.Errorf("Expected 1.0.7, got %s", version)
 	}
 
-	// Feature branches should now show 1.0.8-... (next version)
+	// Feature branch-a hasn't rebased, so its version is based on the merge-base
+	// (6 commits on main at branch point), not main's current tip (8 commits)
 	checkoutBranch(t, repo, "feature/branch-a", false)
 	version, err = calculateVersionInRepo(repo, "main", "")
 	if err != nil {
 		t.Fatalf("Failed to calculate version: %v", err)
 	}
-	if version != "1.0.8-branch-a.2" {
-		t.Errorf("Expected 1.0.8-branch-a.2, got %s", version)
+	if version != "1.0.6-branch-a.2" {
+		t.Errorf("Expected 1.0.6-branch-a.2, got %s", version)
 	}
 }
 
@@ -1103,6 +1106,200 @@ func testDetachedHEADUsesCorrectCommit(t *testing.T) {
 	expectedVersion2 := "1.0.3-test-detached.2"
 	if version2 != expectedVersion2 {
 		t.Errorf("Expected %s (at branch tip F2), got %s", expectedVersion2, version2)
+	}
+}
+
+func makeCommitToFile(t *testing.T, repoPath, filename, message string) {
+	t.Helper()
+
+	filePath := filepath.Join(repoPath, filename)
+	content, _ := os.ReadFile(filePath) // ignore error if file doesn't exist yet
+	newContent := string(content) + message + "\n"
+	if err := os.WriteFile(filePath, []byte(newContent), 0644); err != nil {
+		t.Fatalf("Failed to write file %s: %v", filename, err)
+	}
+
+	runGit(t, repoPath, "add", filename)
+	runGit(t, repoPath, "commit", "-m", message)
+}
+
+func rebaseBranch(t *testing.T, repoPath, onto string) {
+	t.Helper()
+	runGit(t, repoPath, "rebase", onto)
+}
+
+func testFeatureBranchRebase(t *testing.T) {
+	// Test that rebasing a feature branch onto updated main bumps the version
+	repo := setupTestRepo(t, "main")
+	defer cleanup(repo)
+
+	// Build up main branch: initial + 3 = 4 commits total
+	makeCommit(t, repo, "main commit 1")
+	makeCommit(t, repo, "main commit 2")
+	makeCommit(t, repo, "main commit 3")
+
+	// Main should be 1.0.3
+	version, err := calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "1.0.3" {
+		t.Errorf("Expected 1.0.3, got %s", version)
+	}
+
+	// Create feature branch with 2 commits (use separate file to avoid rebase conflicts)
+	checkoutBranch(t, repo, "feature/rebase-test", true)
+	makeCommitToFile(t, repo, "feature.txt", "feature commit 1")
+	makeCommitToFile(t, repo, "feature.txt", "feature commit 2")
+
+	// Feature branch version before rebase: patch = mainCommitCount(4) - mainCommitsSinceBranch(0) = 4
+	version, err = calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "1.0.4-rebase-test.2" {
+		t.Errorf("Expected 1.0.4-rebase-test.2 before rebase, got %s", version)
+	}
+	versionBeforeRebase := version
+
+	// Advance main by 2 more commits
+	checkoutBranch(t, repo, "main", false)
+	makeCommit(t, repo, "main commit 4")
+	makeCommit(t, repo, "main commit 5")
+
+	// Main should be 1.0.5
+	version, err = calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "1.0.5" {
+		t.Errorf("Expected 1.0.5, got %s", version)
+	}
+
+	// Feature branch version before rebase (main advanced but branch hasn't rebased)
+	// patch = mainCommitCount(6) - mainCommitsSinceBranch(2) = 4 → same as before
+	checkoutBranch(t, repo, "feature/rebase-test", false)
+	version, err = calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != versionBeforeRebase {
+		t.Errorf("Expected %s (unchanged before rebase), got %s", versionBeforeRebase, version)
+	}
+
+	// Now rebase onto main
+	rebaseBranch(t, repo, "main")
+
+	// After rebase: patch = mainCommitCount(6) - mainCommitsSinceBranch(0) = 6
+	version, err = calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "1.0.6-rebase-test.2" {
+		t.Errorf("Expected 1.0.6-rebase-test.2 after rebase, got %s", version)
+	}
+
+	// Verify version bumped after rebase
+	if version <= versionBeforeRebase {
+		t.Errorf("Version should have bumped after rebase: before=%s, after=%s", versionBeforeRebase, version)
+	}
+}
+
+func testFeatureBranchRebaseWithTag(t *testing.T) {
+	// Test that rebasing with tags produces correct version bumps
+	repo := setupTestRepo(t, "main")
+	defer cleanup(repo)
+
+	// Add commits and tag
+	makeCommit(t, repo, "main commit 1")
+	makeCommit(t, repo, "main commit 2")
+	createTag(t, repo, "2.0.0")
+
+	// Add more commits after tag
+	makeCommit(t, repo, "main commit 3")
+	makeCommit(t, repo, "main commit 4")
+
+	// Main should be 2.0.2 (tag 2.0.0 + 2 commits)
+	version, err := calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "2.0.2" {
+		t.Errorf("Expected 2.0.2, got %s", version)
+	}
+
+	// Create feature branch with 2 commits (use separate file to avoid rebase conflicts)
+	checkoutBranch(t, repo, "feature/tag-rebase", true)
+	makeCommitToFile(t, repo, "feature.txt", "feature commit 1")
+	makeCommitToFile(t, repo, "feature.txt", "feature commit 2")
+
+	// Feature branch version: tag 2.0.0 + 1 + mainCommitsFromTagToMergeBase(2) = 2.0.3
+	version, err = calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "2.0.3-tag-rebase.2" {
+		t.Errorf("Expected 2.0.3-tag-rebase.2 before rebase, got %s", version)
+	}
+	versionBeforeRebase := version
+
+	// Advance main by 3 more commits
+	checkoutBranch(t, repo, "main", false)
+	makeCommit(t, repo, "main commit 5")
+	makeCommit(t, repo, "main commit 6")
+	makeCommit(t, repo, "main commit 7")
+
+	// Main should be 2.0.5
+	version, err = calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "2.0.5" {
+		t.Errorf("Expected 2.0.5, got %s", version)
+	}
+
+	// Feature branch before rebase should still be same
+	checkoutBranch(t, repo, "feature/tag-rebase", false)
+	version, err = calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != versionBeforeRebase {
+		t.Errorf("Expected %s (unchanged before rebase), got %s", versionBeforeRebase, version)
+	}
+
+	// Rebase onto main
+	rebaseBranch(t, repo, "main")
+
+	// After rebase: tag 2.0.0 + 1 + mainCommitsFromTagToMergeBase(5) = 2.0.6
+	version, err = calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "2.0.6-tag-rebase.2" {
+		t.Errorf("Expected 2.0.6-tag-rebase.2 after rebase, got %s", version)
+	}
+
+	// Verify version bumped
+	if version <= versionBeforeRebase {
+		t.Errorf("Version should have bumped after rebase: before=%s, after=%s", versionBeforeRebase, version)
+	}
+
+	// Verify a second rebase after more main commits still produces increasing versions
+	checkoutBranch(t, repo, "main", false)
+	makeCommit(t, repo, "main commit 8")
+	makeCommit(t, repo, "main commit 9")
+
+	checkoutBranch(t, repo, "feature/tag-rebase", false)
+	rebaseBranch(t, repo, "main")
+
+	version, err = calculateVersionInRepo(repo, "main", "")
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	// tag 2.0.0 + 1 + mainCommitsFromTagToMergeBase(7) = 2.0.8
+	if version != "2.0.8-tag-rebase.2" {
+		t.Errorf("Expected 2.0.8-tag-rebase.2 after second rebase, got %s", version)
 	}
 }
 
