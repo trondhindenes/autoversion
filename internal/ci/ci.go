@@ -1,17 +1,17 @@
 package ci
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
 	"github.com/trondhindenes/autoversion/internal/config"
 	"github.com/trondhindenes/autoversion/internal/defaults"
+	"github.com/trondhindenes/autoversion/internal/logging"
 )
 
-// log writes a log message to stderr
+// log writes a diagnostic message to stderr (suppressed by --quiet)
 func log(format string, args ...interface{}) {
-	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	logging.Logf(format, args...)
 }
 
 // WellKnownProviders is deprecated - use defaults.WellKnownCIProviders instead

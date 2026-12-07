@@ -13,6 +13,7 @@ import (
 	"github.com/trondhindenes/autoversion/internal/config"
 	"github.com/trondhindenes/autoversion/internal/defaults"
 	"github.com/trondhindenes/autoversion/internal/ghactions"
+	"github.com/trondhindenes/autoversion/internal/logging"
 	"github.com/trondhindenes/autoversion/internal/version"
 )
 
@@ -21,6 +22,7 @@ var (
 	Version    = "0.0.1-dev"
 	cfgFile    string
 	configFlag []string
+	quiet      bool
 
 	// gh-versions command flags
 	ghWorkflow  string
@@ -34,7 +36,13 @@ var (
 		Use:   "autoversion",
 		Short: "Automatically generate semantic versions based on git repository state",
 		Long: `autoversion is a CLI tool that generates semantic versions based on the state of a git repository.
-It calculates versions for the main branch (e.g., 1.0.0, 1.0.1) and prerelease versions for feature branches (e.g., 1.0.2-feature.0).`,
+It calculates versions for the main branch (e.g., 1.0.0, 1.0.1) and prerelease versions for feature branches (e.g., 1.0.2-feature.0).
+
+Output streams:
+  The calculated version is the only thing written to stdout. Diagnostic/debug
+  logs are written to stderr, so in a terminal you will see both. Capturing the
+  output (e.g. VERSION=$(autoversion)) only ever gets the version. Use --quiet
+  to stop writing the debug logs to stderr.`,
 		Run: run,
 	}
 	schemaCmd = &cobra.Command{
@@ -81,6 +89,7 @@ Examples:
 func init() {
 	cobra.OnInitialize(initConfig)
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is .autoversion.yaml)")
+	rootCmd.PersistentFlags().BoolVarP(&quiet, "quiet", "q", false, "don't write debug logs to stderr (by default they are written to stderr; stdout only ever contains the version, so $(autoversion) works either way). Errors are still shown")
 	rootCmd.PersistentFlags().StringArrayVar(&configFlag, "config-flag", []string{}, "override config setting (format: key=value, can be used multiple times)")
 	rootCmd.AddCommand(schemaCmd)
 	rootCmd.AddCommand(versionCmd)
@@ -96,6 +105,8 @@ func init() {
 }
 
 func initConfig() {
+	logging.Quiet = quiet
+
 	if cfgFile != "" {
 		viper.SetConfigFile(cfgFile)
 	} else {
@@ -134,14 +145,14 @@ func initConfig() {
 	viper.SetDefault("outdatedBaseCheckMode", defaults.DefaultOutdatedCheckMode)
 
 	if err := viper.ReadInConfig(); err == nil {
-		fmt.Fprintln(os.Stderr, "Using config file:", viper.ConfigFileUsed())
+		logging.Logf("Using config file: %s", viper.ConfigFileUsed())
 	}
 
 	// Process command-line config overrides
 	for _, override := range configFlag {
 		parts := strings.SplitN(override, "=", 2)
 		if len(parts) != 2 {
-			fmt.Fprintf(os.Stderr, "Warning: ignoring invalid config-flag format '%s' (expected key=value)\n", override)
+			logging.Logf("Warning: ignoring invalid config-flag format '%s' (expected key=value)", override)
 			continue
 		}
 		key := strings.TrimSpace(parts[0])
