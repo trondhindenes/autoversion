@@ -3,7 +3,6 @@ package version
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/trondhindenes/autoversion/internal/config"
 	"github.com/trondhindenes/autoversion/internal/defaults"
 	"github.com/trondhindenes/autoversion/internal/git"
+	"github.com/trondhindenes/autoversion/internal/logging"
 )
 
 // VersionOutput represents the JSON output structure for version information
@@ -25,9 +25,9 @@ type VersionOutput struct {
 	IsRelease        bool   `json:"isRelease"`
 }
 
-// log writes a log message to stderr
+// log writes a diagnostic message to stderr (suppressed by --quiet)
 func log(format string, args ...interface{}) {
-	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	logging.Logf(format, args...)
 }
 
 // Version represents a semantic version

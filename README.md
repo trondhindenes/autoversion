@@ -138,6 +138,20 @@ This will output a semantic version like:
 - `1.0.5` - Sixth commit on main branch
 - `1.0.6-feature.0` - First commit on a feature branch when main is at 1.0.5
 
+### Output and debug logging
+
+The calculated version is the only thing autoversion writes to **stdout**. Its debug logs (which config file it used, which branch and tags it found, and so on) go to **stderr**. In a terminal you see both streams together. When you capture the output, you only get the version:
+
+```bash
+VERSION=$(autoversion)   # contains only the version, e.g. 1.0.144
+```
+
+To turn off the debug logs completely, use `--quiet` (or `-q`). Errors are still written to stderr:
+
+```bash
+autoversion --quiet
+```
+
 ### Configuration
 
 Create an optional configuration file named `.autoversion.yaml` or `.autoversion.json` in your repository root.
