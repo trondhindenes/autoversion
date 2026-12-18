@@ -24,6 +24,18 @@ func TestConvertToPEP440(t *testing.T) {
 			shouldError: false,
 		},
 		{
+			name:        "prerelease with build metadata drops the metadata",
+			semver:      "1.0.515-diz-695.27+e6cb994",
+			expected:    "1.0.515a27",
+			shouldError: false,
+		},
+		{
+			name:        "release with build metadata drops the metadata",
+			semver:      "1.0.0+e6cb994",
+			expected:    "1.0.0",
+			shouldError: false,
+		},
+		{
 			name:        "feature branch prerelease",
 			semver:      "2.3.4-feature-auth.10",
 			expected:    "2.3.4a10",

@@ -1,6 +1,7 @@
 package version
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/trondhindenes/autoversion/internal/config"
+	"github.com/trondhindenes/autoversion/internal/defaults"
 )
 
 // TestIntegration runs comprehensive integration tests with real git repositories
@@ -35,6 +37,9 @@ func TestIntegration(t *testing.T) {
 	t.Run("DetachedHEADUsesCorrectCommit", testDetachedHEADUsesCorrectCommit)
 	t.Run("FeatureBranchRebase", testFeatureBranchRebase)
 	t.Run("FeatureBranchRebaseWithTag", testFeatureBranchRebaseWithTag)
+	t.Run("CommitShaMetadataRewrittenHistory", testCommitShaMetadataRewrittenHistory)
+	t.Run("CommitShaMetadataMainAndTagsUnchanged", testCommitShaMetadataMainAndTagsUnchanged)
+	t.Run("CommitShaMetadataModes", testCommitShaMetadataModes)
 }
 
 func testMainBranchVersioning(t *testing.T) {
@@ -1305,4 +1310,199 @@ func testFeatureBranchRebaseWithTag(t *testing.T) {
 
 func boolPtr(b bool) *bool {
 	return &b
+}
+
+// calculateVersionWithConfig runs the version calculation in repoPath with the given config
+func calculateVersionWithConfig(repoPath string, cfg *config.Config) (string, error) {
+	oldDir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chdir(repoPath); err != nil {
+		return "", err
+	}
+	defer os.Chdir(oldDir)
+	return CalculateWithConfig(cfg)
+}
+
+// shaConfig returns a config for the given mode with commitShaMetadata set to enabled
+func shaConfig(mode string, enabled bool) *config.Config {
+	tagPrefix := ""
+	return &config.Config{
+		MainBranches:      []string{"main"},
+		TagPrefix:         &tagPrefix,
+		Mode:              &mode,
+		CommitShaMetadata: &enabled,
+	}
+}
+
+// headShortSha returns the short SHA (defaults.CommitShaLength chars) of HEAD in repoPath
+func headShortSha(t *testing.T, repoPath string) string {
+	t.Helper()
+	cmd := exec.Command("git", "rev-parse", "HEAD")
+	cmd.Dir = repoPath
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git rev-parse HEAD failed: %v", err)
+	}
+	return strings.TrimSpace(string(out))[:defaults.CommitShaLength]
+}
+
+func testCommitShaMetadataRewrittenHistory(t *testing.T) {
+	// Reproduces the duplicate-version problem: a feature branch is rewritten
+	// (amended and force-pushed) without changing its commit count or its base.
+	repo := setupTestRepo(t, "main")
+	defer cleanup(repo)
+
+	makeCommit(t, repo, "main commit 1")
+	checkoutBranch(t, repo, "feature/rewrite", true)
+	makeCommitToFile(t, repo, "feature.txt", "feature commit 1")
+	makeCommitToFile(t, repo, "feature.txt", "feature commit 2")
+
+	plainBefore, err := calculateVersionWithConfig(repo, shaConfig("semver", false))
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	shaBefore, err := calculateVersionWithConfig(repo, shaConfig("semver", true))
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	shaOfFirstHead := headShortSha(t, repo)
+
+	if plainBefore != "1.0.2-rewrite.2" {
+		t.Errorf("Expected 1.0.2-rewrite.2 without commitShaMetadata, got %s", plainBefore)
+	}
+	if want := "1.0.2-rewrite.2+" + shaOfFirstHead; shaBefore != want {
+		t.Errorf("Expected %s with commitShaMetadata, got %s", want, shaBefore)
+	}
+
+	// Rewrite the last commit: same count, same base, different commit
+	if err := os.WriteFile(filepath.Join(repo, "feature.txt"), []byte("rewritten content\n"), 0644); err != nil {
+		t.Fatalf("Failed to write file: %v", err)
+	}
+	runGit(t, repo, "add", "feature.txt")
+	runGit(t, repo, "commit", "--amend", "-m", "feature commit 2 (amended)")
+
+	shaOfSecondHead := headShortSha(t, repo)
+	if shaOfSecondHead == shaOfFirstHead {
+		t.Fatalf("Expected the amend to change HEAD, still %s", shaOfFirstHead)
+	}
+
+	plainAfter, err := calculateVersionWithConfig(repo, shaConfig("semver", false))
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if plainAfter != plainBefore {
+		t.Errorf("Expected default behavior to be unchanged (%s), got %s", plainBefore, plainAfter)
+	}
+
+	shaAfter, err := calculateVersionWithConfig(repo, shaConfig("semver", true))
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if want := "1.0.2-rewrite.2+" + shaOfSecondHead; shaAfter != want {
+		t.Errorf("Expected %s after rewrite, got %s", want, shaAfter)
+	}
+	if shaAfter == shaBefore {
+		t.Errorf("Expected a different version after rewriting history, both were %s", shaAfter)
+	}
+	if !IsValidSemver(shaAfter) {
+		t.Errorf("Expected valid semver, got %s", shaAfter)
+	}
+}
+
+func testCommitShaMetadataMainAndTagsUnchanged(t *testing.T) {
+	repo := setupTestRepo(t, "main")
+	defer cleanup(repo)
+	makeCommit(t, repo, "main commit 1")
+
+	// Release mode on main: no metadata
+	version, err := calculateVersionWithConfig(repo, shaConfig("semver", true))
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "1.0.1" {
+		t.Errorf("Expected clean release version 1.0.1 on main, got %s", version)
+	}
+
+	// Pre mode on main: no metadata either
+	cfg := shaConfig("semver", true)
+	pre := "pre"
+	cfg.MainBranchBehavior = &pre
+	version, err = calculateVersionWithConfig(repo, cfg)
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "1.0.0-pre.1" {
+		t.Errorf("Expected 1.0.0-pre.1 on main in pre mode, got %s", version)
+	}
+
+	// A tagged commit on a feature branch uses the tag as-is
+	checkoutBranch(t, repo, "feature/tagged", true)
+	makeCommitToFile(t, repo, "feature.txt", "feature commit 1")
+	createTag(t, repo, "v3.0.0")
+	cfg = shaConfig("semver", true)
+	v := "v"
+	cfg.TagPrefix = &v
+	version, err = calculateVersionWithConfig(repo, cfg)
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "3.0.0" {
+		t.Errorf("Expected tag version 3.0.0, got %s", version)
+	}
+}
+
+func testCommitShaMetadataModes(t *testing.T) {
+	repo := setupTestRepo(t, "main")
+	defer cleanup(repo)
+	checkoutBranch(t, repo, "feature/modes", true)
+	makeCommitToFile(t, repo, "feature.txt", "feature commit 1")
+	sha := headShortSha(t, repo)
+
+	// pep440: metadata is dropped
+	version, err := calculateVersionWithConfig(repo, shaConfig("pep440", true))
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if version != "1.0.1a1" {
+		t.Errorf("Expected 1.0.1a1 in pep440 mode, got %s", version)
+	}
+
+	// versionPrefix is applied before the version, metadata stays at the end
+	cfg := shaConfig("semver", true)
+	vp := "v"
+	cfg.VersionPrefix = &vp
+	version, err = calculateVersionWithConfig(repo, cfg)
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	if want := "v1.0.1-modes.1+" + sha; version != want {
+		t.Errorf("Expected %s with version prefix, got %s", want, version)
+	}
+
+	// json: semver fields carry the metadata, pep440 fields do not
+	cfg = shaConfig("json", true)
+	cfg.VersionPrefix = &vp
+	out, err := calculateVersionWithConfig(repo, cfg)
+	if err != nil {
+		t.Fatalf("Failed to calculate version: %v", err)
+	}
+	var parsed VersionOutput
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("Failed to parse JSON output %q: %v", out, err)
+	}
+	want := VersionOutput{
+		Semver:           "1.0.1-modes.1+" + sha,
+		SemverWithPrefix: "v1.0.1-modes.1+" + sha,
+		Pep440:           "1.0.1a1",
+		Pep440WithPrefix: "v1.0.1a1",
+		Major:            1,
+		Minor:            0,
+		Patch:            1,
+		IsRelease:        false,
+	}
+	if parsed != want {
+		t.Errorf("Unexpected JSON output.\n got: %+v\nwant: %+v", parsed, want)
+	}
 }

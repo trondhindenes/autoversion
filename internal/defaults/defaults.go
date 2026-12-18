@@ -18,6 +18,8 @@ const (
 	DefaultUseCIBranch       = true      // Whether to detect branch from CI environment variables
 	DefaultFailOnOutdated    = false     // Whether to fail (vs warn) when feature branch base is outdated
 	DefaultOutdatedCheckMode = "tagged"  // Default mode for outdated base check: "tagged" or "all"
+	DefaultCommitShaMetadata = false     // Whether to add the short commit SHA as build metadata on feature branch versions
+	CommitShaLength          = 7         // Number of hex characters of the commit SHA used as build metadata
 	OutdatedCheckModeTagged  = "tagged"  // Check mode: only warn on new tags
 	OutdatedCheckModeAll     = "all"     // Check mode: warn on any new commits
 )

@@ -94,6 +94,15 @@ func (g *Repo) GetCurrentBranch() (string, error) {
 	return head.Name().Short(), nil
 }
 
+// GetHeadCommitHash returns the full hex hash of the commit HEAD points to
+func (g *Repo) GetHeadCommitHash() (string, error) {
+	head, err := g.repo.Head()
+	if err != nil {
+		return "", fmt.Errorf("failed to get HEAD: %w", err)
+	}
+	return head.Hash().String(), nil
+}
+
 // IsMainBranch checks if the given branch name matches any of the main branches
 func IsMainBranch(currentBranch string, mainBranches []string) bool {
 	for _, mainBranch := range mainBranches {

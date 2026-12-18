@@ -143,6 +143,7 @@ func initConfig() {
 	viper.SetDefault("useCIBranch", defaults.DefaultUseCIBranch)
 	viper.SetDefault("failOnOutdatedBase", defaults.DefaultFailOnOutdated)
 	viper.SetDefault("outdatedBaseCheckMode", defaults.DefaultOutdatedCheckMode)
+	viper.SetDefault("commitShaMetadata", defaults.DefaultCommitShaMetadata)
 
 	if err := viper.ReadInConfig(); err == nil {
 		logging.Logf("Using config file: %s", viper.ConfigFileUsed())
@@ -229,6 +230,11 @@ func run(cmd *cobra.Command, args []string) {
 	if viper.IsSet("outdatedBaseCheckMode") {
 		outdatedBaseCheckMode := viper.GetString("outdatedBaseCheckMode")
 		cfg.OutdatedBaseCheckMode = &outdatedBaseCheckMode
+	}
+
+	if viper.IsSet("commitShaMetadata") {
+		commitShaMetadata := viper.GetBool("commitShaMetadata")
+		cfg.CommitShaMetadata = &commitShaMetadata
 	}
 
 	ver, err := version.CalculateWithConfig(cfg)

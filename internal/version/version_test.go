@@ -40,6 +40,18 @@ func TestVersionString(t *testing.T) {
 			expected: "1.0.2-feature.0",
 		},
 		{
+			name: "prerelease version with build metadata",
+			version: Version{
+				Major:      1,
+				Minor:      0,
+				Patch:      515,
+				Prerelease: "diz-695",
+				Build:      27,
+				Metadata:   "e6cb994",
+			},
+			expected: "1.0.515-diz-695.27+e6cb994",
+		},
+		{
 			name: "prerelease with multiple commits",
 			version: Version{
 				Major:      1,
