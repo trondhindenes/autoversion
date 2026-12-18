@@ -12,6 +12,7 @@ A Go-based CLI tool that automatically generates semantic versions based on the 
   - `release` mode (default): Untagged main branch creates release versions like `1.0.0`, `1.0.1`, `1.0.2`, tags are optional
   - `pre` mode: Main branch creates prerelease versions like `1.0.0-pre.0`, `1.0.0-pre.1` (only tagged commits create releases)
 - Feature branch prerelease versions: `1.0.2-feature.0`, `1.0.2-feature.1`, etc.
+- Optional commit SHA build metadata on feature branches (`1.0.2-feature.1+a1b2c3d`) so rewritten history never reuses a version
 - CI/CD environment support with branch detection
 - Supports both YAML and JSON configuration files
 - JSON schema generation for configuration validation
@@ -169,6 +170,7 @@ initialVersion: "1.0.0"           # Default: "1.0.0" - version to use when no ta
 useCIBranch: true                 # Default: true - automatically detects branch in CI/CD environments
 failOnOutdatedBase: false         # Default: false - set to true to fail instead of warn
 outdatedBaseCheckMode: "tagged"   # Default: "tagged" - or "all" to check all commits
+commitShaMetadata: false          # Default: false - set to true to add "+<short sha>" to feature branch versions
 ```
 
 **JSON Example:**
@@ -318,6 +320,33 @@ When running on a non-main branch without a tag:
 - BUILD is the number of commits on the branch since it diverged from main
 - Example: `1.0.2-add-new-feature.3`
 
+#### Unique versions after rewriting history
+
+The feature branch version only depends on where the branch leaves main and how many commits it has.
+If the branch is rewritten without changing either (for example `git commit --amend`, an interactive
+rebase, or restacking a stacked branch, followed by a force-push), the new commit gets the **same
+version** as the old one. Tools that require each version string to be unique will then reject the
+second build.
+
+Set `commitShaMetadata: true` to add the short commit SHA as semver build metadata:
+
+```
+1.0.2-add-new-feature.3+a1b2c3d   # before the force-push
+1.0.2-add-new-feature.3+9f8e7d6   # after the force-push
+```
+
+- Only feature branch versions get the SHA. Versions on main (in both `release` and `pre` mode) and
+  versions from git tags are never changed.
+- The SHA is semver build metadata, so it is ignored when versions are compared: the commit count
+  still decides which version is newer, and two builds with the same count are equal in precedence.
+- Build metadata is used instead of an extra prerelease identifier because a SHA made only of digits
+  is a numeric identifier in semver: one starting with `0` (such as `0123456`) is invalid, and
+  numeric identifiers sort differently from alphanumeric ones.
+- PEP 440 output never includes the SHA (`pep440` mode and the `pep440`/`pep440WithPrefix` JSON fields),
+  because PEP 440 local versions (`+...`) are rejected by package indexes such as PyPI.
+- In CI the SHA is the commit that is checked out. On GitHub Actions `pull_request` builds that is
+  the merge commit GitHub creates, not the branch head.
+
 ### Branch Name Sanitization
 
 Branch names are automatically sanitized for semver compatibility:
@@ -347,6 +376,7 @@ All configuration options are optional. If not specified, the defaults shown bel
 | `useCIBranch` | boolean | `true` | Enable CI branch detection (useful for PR builds where CI checks out a detached HEAD). Automatically detects GitHub Actions, GitLab CI, CircleCI, Travis CI, Jenkins, and Azure Pipelines |
 | `failOnOutdatedBase` | boolean | `false` | When running on a feature branch, if true and the main branch has been updated (based on `outdatedBaseCheckMode`) after this branch diverged, autoversion will exit with an error instead of just warning |
 | `outdatedBaseCheckMode` | string | `"tagged"` | Controls what triggers the outdated base warning/error on feature branches: `"tagged"` (default) only warns when main has new tags, or `"all"` warns when main has any new commits since branching |
+| `commitShaMetadata` | boolean | `false` | When true, feature branch versions get the 7-character commit SHA as semver build metadata (e.g. `1.0.2-add-new-feature.3+a1b2c3d`). See [Unique versions after rewriting history](#unique-versions-after-rewriting-history) |
 
 ### Configuration Examples
 
@@ -430,6 +460,7 @@ When you run `autoversion` without any configuration file:
 - Branch detection uses CI environment variables (enabled by default) when available (GitHub Actions, GitLab CI, etc.), falls back to git's current branch
 - Outdated base check mode is `tagged` (warns only on new tags, not all commits)
 - Fail on outdated base is `false` (warnings only, not errors)
+- Commit SHA metadata is `false` (feature branch versions have no `+<sha>` suffix)
 - First commit on main outputs `{"semver":"1.0.0",...,"isRelease":true}`
 - Each subsequent commit increments patch version (`1.0.1`, `1.0.2`, etc.)
 - Feature branches output prerelease versions (`1.0.3-feature-name.0` with `isRelease:false`)

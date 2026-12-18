@@ -37,14 +37,21 @@ type Version struct {
 	Patch      int
 	Prerelease string
 	Build      int
+	Metadata   string // semver build metadata, rendered after a '+' (e.g. a short commit SHA)
 }
 
 // String returns the string representation of the version
 func (v Version) String() string {
+	var s string
 	if v.Prerelease != "" {
-		return fmt.Sprintf("%d.%d.%d-%s.%d", v.Major, v.Minor, v.Patch, v.Prerelease, v.Build)
+		s = fmt.Sprintf("%d.%d.%d-%s.%d", v.Major, v.Minor, v.Patch, v.Prerelease, v.Build)
+	} else {
+		s = fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
 	}
-	return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
+	if v.Metadata != "" {
+		s += "+" + v.Metadata
+	}
+	return s
 }
 
 // IsGreaterThan returns true if v is greater than other according to semver precedence
@@ -434,6 +441,15 @@ func CalculateWithConfig(cfg *config.Config) (string, error) {
 		version.Prerelease = sanitizedBranch
 		version.Build = branchCommitCount
 		log("Commits on feature branch since branching: %d", branchCommitCount)
+
+		if cfg.CommitShaMetadata != nil && *cfg.CommitShaMetadata {
+			headHash, err := repo.GetHeadCommitHash()
+			if err != nil {
+				return "", fmt.Errorf("failed to get commit hash for build metadata: %w", err)
+			}
+			version.Metadata = headHash[:defaults.CommitShaLength]
+			log("Adding commit SHA as build metadata: %s", version.Metadata)
+		}
 		log("Calculated prerelease version: %s", version.String())
 	}
 

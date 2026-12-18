@@ -12,7 +12,14 @@ import (
 //   - "1.0.0-pre.5" -> "1.0.0a5"
 //   - "2.3.4-feature-auth.10" -> "2.3.4a10"
 //   - "1.0.0" -> "1.0.0" (no change for release versions)
+//   - "1.0.2-feature.3+a1b2c3d" -> "1.0.2a3" (build metadata is dropped)
 func ConvertToPEP440(semver string) (string, error) {
+	// Semver build metadata has no PEP 440 equivalent that package indexes accept
+	// (PEP 440 local versions are rejected by PyPI), so it is dropped.
+	if plusIndex := strings.Index(semver, "+"); plusIndex != -1 {
+		semver = semver[:plusIndex]
+	}
+
 	// Release versions (no prerelease) remain unchanged
 	if !strings.Contains(semver, "-") {
 		return semver, nil
